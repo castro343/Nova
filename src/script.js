@@ -14,6 +14,7 @@ let avatarBaseY = 0;
 const mouthTargets = Object.create(null);
 const mouthMorphNames = ['jawOpen','mouthClose','mouthFunnel','mouthPucker','mouthSmileLeft','mouthSmileRight','mouthUpperUpLeft','mouthUpperUpRight','mouthLowerDownLeft','mouthLowerDownRight','mouthPressLeft','mouthPressRight','mouthStretchLeft','mouthStretchRight'];
 let voices = [], recognition = null, speaking = false, wordStartedAt = 0;
+let conversationHistory = [], finalTranscript = '', aiBusy = false;
 let activeWord = '', visemeSequence = [], visemeDuration = 115;
 let pointer = null, targetRotation = 0, currentRotation = 0;
 let blinkAt = 2.5, blinkValue = 0, blinkDirection = 0;
@@ -209,8 +210,8 @@ if ('speechSynthesis' in window) {
   window.speechSynthesis.onvoiceschanged = loadVoices;
 }
 
-function speak() {
-  const text = message.value.trim();
+function speak(textOverride) {
+  const text = (typeof textOverride === 'string' ? textOverride : message.value).trim();
   if (!text || !('speechSynthesis' in window)) return;
   stopSpeech();
   const utterance = new SpeechSynthesisUtterance(text);
@@ -245,6 +246,21 @@ function stopSpeech() {
   finishSpeech();
 }
 
+async function sendToAI(userText) {
+  const clean = (userText || '').trim();
+  if (!clean || aiBusy) return;
+  aiBusy = true; stopSpeech(); setStatus('THINKING'); mood.textContent = 'PROCESSING'; setFeedback('NOVA is thinking…');
+  conversationHistory.push({role:'user',content:clean}); conversationHistory = conversationHistory.slice(-12);
+  try {
+    const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:conversationHistory})});
+    const data = await response.json().catch(()=>({}));
+    if (!response.ok) throw new Error(data.error || 'Conversation service unavailable.');
+    const reply = (data.reply || '').trim(); if (!reply) throw new Error('NOVA returned an empty response.');
+    conversationHistory.push({role:'assistant',content:reply}); conversationHistory = conversationHistory.slice(-12);
+    message.value = reply; updateCount(); setFeedback('NOVA: ' + reply); mood.textContent = 'RESPONDING'; aiBusy = false; speak(reply);
+  } catch (error) { console.error('NOVA conversation error:',error); aiBusy = false; setStatus('CONNECTION ISSUE'); mood.textContent = 'READY TO RETRY'; setFeedback(error.message || 'NOVA could not connect.'); }
+}
+
 function startMic() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) { setFeedback('Microphone transcription is not supported in this browser. Try Chrome.'); return; }
@@ -252,15 +268,16 @@ function startMic() {
   recognition = new SpeechRecognition();
   recognition.lang = voiceSel.selectedOptions[0]?.textContent.split(' — ').pop() || 'en-US';
   recognition.interimResults = true; recognition.continuous = false;
+  finalTranscript = '';
   recognition.onstart = () => { mic.classList.add('recording'); setStatus('LISTENING'); mood.textContent = 'I AM LISTENING'; setFeedback('Listening… speak naturally.'); };
   recognition.onresult = event => {
-    let transcript = '';
-    for (let i = event.resultIndex; i < event.results.length; i++) transcript += event.results[i][0].transcript;
-    message.value = transcript.trim(); updateCount();
-    if (event.results[event.results.length - 1].isFinal) setFeedback('I heard you say: ' + transcript.trim());
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) { const phrase = event.results[i][0].transcript; if (event.results[i].isFinal) finalTranscript += phrase + ' '; else interim += phrase; }
+    message.value = (finalTranscript + interim).trim().slice(0,500); updateCount();
+    if (finalTranscript.trim()) setFeedback('Got it. NOVA is preparing your reply…');
   };
   recognition.onerror = event => setFeedback('Microphone issue: ' + event.error);
-  recognition.onend = () => { mic.classList.remove('recording'); if (!speaking) { setStatus('AVATAR ONLINE'); mood.textContent = 'READY TO CONNECT'; } recognition = null; };
+  recognition.onend = () => { mic.classList.remove('recording'); recognition = null; const spoken = finalTranscript.trim(); finalTranscript = ''; if (spoken) sendToAI(spoken); else if (!aiBusy && !speaking) { setStatus('AVATAR ONLINE'); mood.textContent = 'READY TO CONNECT'; } };
   try { recognition.start(); } catch (e) { setFeedback('Could not start microphone. Please try again.'); }
 }
 function updateCount() { $('#char-count').textContent = message.value.length + ' / 500'; }
