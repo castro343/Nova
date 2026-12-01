@@ -11,8 +11,10 @@ const stopBtn = $('#stop'), feedback = $('#feedback');
 const speechMeter = $('#speech-meter'), faceMeter = $('#face-meter');
 let scene, camera, renderer, avatar, face, morphs = {};
 let avatarBaseY = 0;
+const mouthTargets = Object.create(null);
+const mouthMorphNames = ['jawOpen','mouthClose','mouthFunnel','mouthPucker','mouthSmileLeft','mouthSmileRight','mouthUpperUpLeft','mouthUpperUpRight','mouthLowerDownLeft','mouthLowerDownRight','mouthPressLeft','mouthPressRight','mouthStretchLeft','mouthStretchRight'];
 let voices = [], recognition = null, speaking = false, wordStartedAt = 0;
-let activeWord = '', visemeSequence = [], visemeDuration = 85;
+let activeWord = '', visemeSequence = [], visemeDuration = 115;
 let pointer = null, targetRotation = 0, currentRotation = 0;
 let blinkAt = 2.5, blinkValue = 0, blinkDirection = 0;
 let speechFallback = false, fallbackStart = 0, fallbackText = '';
@@ -113,7 +115,19 @@ function resize() {
 function morph(name, value) {
   if (!face) return;
   const key = Object.keys(morphs).find(k => k.toLowerCase() === name.toLowerCase());
-  if (key !== undefined) face.morphTargetInfluences[morphs[key]] = value;
+  if (key !== undefined) mouthTargets[morphs[key]] = value;
+}
+function smoothMouth(delta) {
+  if (!face) return;
+  const blend = 1 - Math.exp(-delta * 15);
+  for (const name of mouthMorphNames) {
+    const key = Object.keys(morphs).find(k => k.toLowerCase() === name.toLowerCase());
+    if (key === undefined) continue;
+    const index = morphs[key];
+    const current = face.morphTargetInfluences[index] || 0;
+    const target = mouthTargets[index] || 0;
+    face.morphTargetInfluences[index] = THREE.MathUtils.lerp(current, target, blend);
+  }
 }
 function morphAny(names, value) {
   for (const name of names) {
@@ -254,6 +268,7 @@ function updateCount() { $('#char-count').textContent = message.value.length + '
 function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), .05), now = performance.now();
+  smoothMouth(delta);
   currentRotation += (targetRotation - currentRotation) * Math.min(1, delta * 5);
   if (avatar) {
     avatar.rotation.y = currentRotation + Math.sin(now / 4300) * .035;
