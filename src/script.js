@@ -10,6 +10,7 @@ const micLabel = $('#mic-label'), voiceSel = $('#voice'), speakBtn = $('#speak')
 const stopBtn = $('#stop'), feedback = $('#feedback');
 const speechMeter = $('#speech-meter'), faceMeter = $('#face-meter');
 let scene, camera, renderer, avatar, face, morphs = {};
+let avatarBaseY = 0;
 let voices = [], recognition = null, speaking = false, wordStartedAt = 0;
 let activeWord = '', visemeSequence = [], visemeDuration = 85;
 let pointer = null, targetRotation = 0, currentRotation = 0;
@@ -24,8 +25,7 @@ function setMeter(el, value) { if (el) el.style.width = Math.max(0, Math.min(100
 function initScene() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x091725);
-  camera = new THREE.PerspectiveCamera(30, stage.clientWidth / stage.clientHeight, .1, 100);
-  camera.position.set(0, .06, 5.25);
+  camera = new THREE.PerspectiveCamera(35, stage.clientWidth / stage.clientHeight, .1, 100);
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(stage.clientWidth, stage.clientHeight);
@@ -50,8 +50,9 @@ function initScene() {
     'https://cdn.jsdelivr.net/gh/mrdoob/three.js@dev/examples/models/gltf/facecap.glb',
     gltf => {
       avatar = gltf.scene;
-      avatar.position.set(0, -1.45, 0);
-      avatar.scale.set(2.75, 2.75, 2.75);
+      // Keep the model at a sensible scale, then center and frame its actual bounds.
+      avatar.position.set(0, 0, 0);
+      avatar.scale.setScalar(1.45);
       avatar.rotation.y = 0;
       avatar.traverse(node => {
         if (!node.isMesh || !node.morphTargetDictionary || !node.morphTargetInfluences) return;
@@ -59,7 +60,12 @@ function initScene() {
         morphs = node.morphTargetDictionary;
         node.frustumCulled = false;
       });
+      const bounds = new THREE.Box3().setFromObject(avatar);
+      const center = bounds.getCenter(new THREE.Vector3());
+      avatar.position.sub(center);
+      avatarBaseY = avatar.position.y;
       scene.add(avatar);
+      fitAvatarToStage();
       loading.style.display = 'none';
       setStatus('AVATAR ONLINE');
       mood.textContent = 'READY TO CONNECT';
@@ -80,10 +86,26 @@ function initScene() {
   animate();
 }
 
+function fitAvatarToStage() {
+  if (!avatar || !camera) return;
+  const bounds = new THREE.Box3().setFromObject(avatar);
+  const size = bounds.getSize(new THREE.Vector3());
+  const verticalFov = THREE.MathUtils.degToRad(camera.fov);
+  const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * camera.aspect);
+  const fitHeight = (size.y / 2) / Math.tan(verticalFov / 2);
+  const fitWidth = (size.x / 2) / Math.tan(horizontalFov / 2);
+  const depth = size.z / 2;
+  const distance = Math.max(fitHeight, fitWidth) * 1.18 + depth;
+  camera.position.set(0, 0, Math.max(2.2, distance));
+  camera.lookAt(0, 0, 0);
+  camera.updateProjectionMatrix();
+}
+
 function resize() {
   if (!renderer) return;
   const w = Math.max(1, stage.clientWidth), h = Math.max(1, stage.clientHeight);
   camera.aspect = w / h; camera.updateProjectionMatrix();
+  fitAvatarToStage();
   renderer.setSize(w, h);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 }
@@ -235,7 +257,7 @@ function animate() {
   currentRotation += (targetRotation - currentRotation) * Math.min(1, delta * 5);
   if (avatar) {
     avatar.rotation.y = currentRotation + Math.sin(now / 4300) * .035;
-    avatar.position.y = -1.45 + Math.sin(now / 1600) * .018;
+    avatar.position.y = avatarBaseY + Math.sin(now / 1600) * .018;
   }
   if (speaking) {
     if (visemeSequence.length) animateWord(now);
